@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>MohammadHasan Pourghannad | Senior Front-End Developer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bios-blue:  #0000aa;
+    --bios-yellow:#ffff55;
+    --bios-red:   #aa0000;
+    --bios-white: #ffffff;
+    --bios-gray:  #aaaaaa;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body { 
+    height: 100%; 
+    margin: 0; 
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+
+  body {
+    color: var(--bios-white);
+    /* HG Dot Mincho as requested, with VT323 and monospace fallbacks */
+    font-family: 'HG Dot Mincho', 'VT323', 'Courier New', Courier, monospace;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ===== MAIN BIOS CONTAINER ===== */
+  #bios-container {
+    width: 100%;
+    max-width: 800px;
+    height: 100%;
+    max-height: 600px;
+    background: var(--bios-blue);
+    border: 2px solid var(--bios-white);
+    padding: 4px; /* Creates the gap for the double border */
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  #bios-inner {
+    border: 2px solid var(--bios-white);
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ===== HEADER ===== */
+  .bios-header {
+    text-align: center;
+    color: var(--bios-white);
+    font-size: clamp(14px, 2.5vw, 22px);
+    padding: 4px 0;
+    border-bottom: 2px solid var(--bios-white);
+    letter-spacing: 0.5px;
+  }
+
+  /* ===== MENU AREA ===== */
+  .menu-area {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .column {
+    flex: 1;
+    padding: 12px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .column.left {
+    border-right: 2px solid var(--bios-white);
+  }
+
+  .menu-item {
+    display: block;
+    width: fit-content;
+    padding: 0px 6px 0px 0px;
+    font-size: clamp(14px, 2.5vw, 20px);
+    color: var(--bios-yellow);
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .menu-item::before {
+    content: '► ';
+    color: inherit;
+  }
+
+  /* Highlight style (exactly as screenshot) */
+  .menu-item.highlight {
+    background-color: var(--bios-red);
+    color: var(--bios-white);
+  }
+
+  /* ===== FOOTER STATUS ===== */
+  .bios-status {
+    display: flex;
+    justify-content: space-between;
+    border-top: 2px solid var(--bios-white);
+    padding: 4px 8px;
+    font-size: clamp(14px, 2.5vw, 18px);
+    color: var(--bios-white);
+    line-height: 1.2;
+  }
+
+  /* ===== FOOTER BOTTOM ===== */
+  .bios-footer {
+    text-align: center;
+    border-top: 2px solid var(--bios-white);
+    padding: 8px 0;
+    font-size: clamp(14px, 2.5vw, 20px);
+    color: var(--bios-yellow);
+  }
+
+  /* ===== ON-SCREEN D-PAD (mobile / touch) ===== */
+  .dpad {
+    --size: clamp(36px, 10vw, 48px);
+    display: none;
+    position: absolute;
+    bottom: 70px;
+    left: 50%;
+    transform: translateX(-50%);
+    grid-template-columns: repeat(3, var(--size));
+    grid-template-rows: repeat(3, var(--size));
+    gap: 4px;
+    z-index: 100;
+    opacity: 0.8;
+  }
+
+  .dpad-btn {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    font-family: inherit;
+    font-size: calc(var(--size) * 0.4);
+    color: var(--bios-white);
+    background: rgba(0,0,0,0.5);
+    border: 2px solid var(--bios-white);
+    border-radius: 4px;
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .dpad-btn.up    { grid-area: 1 / 2; }
+  .dpad-btn.left  { grid-area: 2 / 1; }
+  .dpad-btn.right { grid-area: 2 / 3; }
+  .dpad-btn.down  { grid-area: 3 / 2; }
+
+  .dpad-btn.active {
+    background: var(--bios-red);
+    color: var(--bios-white);
+  }
+
+  /* Show the D-pad on touch devices or narrow viewports */
+  @media (hover: none), (pointer: coarse), (max-width: 760px) {
+    #bios-container {
+      border: none;
+      padding: 0;
+    }
+    #bios-inner {
+      border: none;
+    }
+    .dpad { display: grid; }
+    .menu-area { padding-bottom: 120px; }
+    .column { gap: 8px; }
+  }
+</style>
+</head>
+<body>
+
+  <div id="bios-container">
+    <div id="bios-inner">
+      
+      <div class="bios-header">MohammadHasan Pourghannad - 1997</div>
+
+      <div class="menu-area">
+        <div class="column left">
+          <a href="https://pourghannad.ir/portfolio" target="_blank" rel="noopener" class="menu-item">Portfolio</a>
+          <a href="https://github.com/pourghannad" target="_blank" rel="noopener" class="menu-item">Github</a>
+          <a href="https://www.linkedin.com/in/pourghannad" target="_blank" rel="noopener" class="menu-item">Linkedin</a>
+          <div class="menu-item">Integrated Peripherals</div>
+          <div class="menu-item">Power Management Setup</div>
+          <div class="menu-item">PnP/PCI Configurations</div>
+          <div class="menu-item">PC Health Status</div>
+        </div>
+        
+        <div class="column right">
+          <div class="menu-item">Frequency/Voltage Control</div>
+          <div class="menu-item">Load Fail-Safe Defaults</div>
+          <div class="menu-item">Load Optimized Defaults</div>
+          <div class="menu-item">Set Supervisor Password</div>
+          <div class="menu-item">Set User Password</div>
+          <div class="menu-item">Save &amp; Exit Setup</div>
+          <div class="menu-item">Exit Without Saving</div>
+        </div>
+      </div>
+
+      <div class="bios-status">
+        <div style="text-align: right; margin-top: auto;">
+          ↑ ↓ ← →  : Select Item
+        </div>
+      </div>
+
+      <div class="bios-footer">
+        Senior Front-End Developer Trying to improve
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Touch controls for mobile -->
+  <div class="dpad" id="dpad" aria-label="Menu navigation">
+    <button type="button" class="dpad-btn up"    data-dir="up"    aria-label="Up">▲</button>
+    <button type="button" class="dpad-btn left"  data-dir="left"  aria-label="Left">◀</button>
+    <button type="button" class="dpad-btn right" data-dir="right" aria-label="Right">▶</button>
+    <button type="button" class="dpad-btn down"  data-dir="down"  aria-label="Down">▼</button>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  const menuArea = document.querySelector('.menu-area');
+  const columns  = Array.from(document.querySelectorAll('.column'));
+  const items    = Array.from(document.querySelectorAll('.menu-item'));
+
+  let current = 0;
+
+  /* ---------- highlight ---------- */
+  function paint() {
+    for (let i = 0; i < items.length; i++) {
+      items[i].classList.toggle('highlight', i === current);
+    }
+  }
+
+  function select(i) {
+    if (i < 0 || i >= items.length || i === current) return;
+    current = i;
+    paint();
+  }
+
+  /* ---------- directional navigation ---------- */
+  function navigate(dir) {
+    const cur = items[current];
+
+    if (dir === 'up' || dir === 'down') {
+      const sibs = Array.from(cur.parentElement.children);
+      const idx  = sibs.indexOf(cur);
+      const next = sibs[idx + (dir === 'down' ? 1 : -1)];
+      if (next) { select(items.indexOf(next)); }
+      return;
+    }
+
+    const colIdx = columns.indexOf(cur.parentElement);
+    const target = columns[colIdx + (dir === 'right' ? 1 : -1)];
+    if (!target) return;
+
+    const cr = cur.getBoundingClientRect();
+    const cy = cr.top + cr.height / 2;
+
+    let best = null, bestDist = Infinity;
+    for (const el of target.children) {
+      const r = el.getBoundingClientRect();
+      const d = Math.abs(r.top + r.height / 2 - cy);
+      if (d < bestDist) { bestDist = d; best = el; }
+    }
+    if (best) select(items.indexOf(best));
+  }
+
+  /* ---------- open link in a NEW tab ---------- */
+  function openCurrent() {
+    const el = items[current];
+    if (!el) return;
+    const href = el.getAttribute('href');
+    if (!href) return;
+    window.open(href, '_blank', 'noopener,noreferrer');
+  }
+
+  /* ---------- keyboard ---------- */
+  const KEYMAP = {
+    ArrowUp:    'up',
+    ArrowDown:  'down',
+    ArrowLeft:  'left',
+    ArrowRight: 'right'
+  };
+
+  window.addEventListener('keydown', e => {
+    const dir = KEYMAP[e.key];
+    if (dir) {
+      e.preventDefault();
+      navigate(dir);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      openCurrent();
+    }
+  });
+
+  /* ---------- mouse hover / click ---------- */
+  items.forEach((el, i) => {
+    el.addEventListener('pointerenter', e => {
+      if (e.pointerType === 'touch') return;
+      select(i);
+    });
+    el.addEventListener('click', () => select(i));
+  });
+
+  /* ---------- on-screen D-pad ---------- */
+  let holdDelay = null;
+  let holdRepeat = null;
+
+  function stopHold() {
+    clearTimeout(holdDelay);
+    clearInterval(holdRepeat);
+    holdDelay = holdRepeat = null;
+  }
+
+  document.querySelectorAll('.dpad-btn').forEach(btn => {
+    const dir = btn.dataset.dir;
+
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+
+      btn.classList.add('active');
+      stopHold();
+      navigate(dir);
+
+      holdDelay = setTimeout(() => {
+        holdRepeat = setInterval(() => navigate(dir), 120);
+      }, 350);
+    });
+
+    const release = () => {
+      btn.classList.remove('active');
+      stopHold();
+    };
+
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('lostpointercapture', release);
+    btn.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  /* ---------- start ---------- */
+  paint();
+})();
+</script>
+</body>
+</html>
