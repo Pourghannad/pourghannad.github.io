@@ -490,17 +490,19 @@
 
   /* =========================================================
      GYROSCOPE / TILT NAVIGATION
+     Relative tilt, time-based smoothing, calibration and re-arming
      ========================================================= */
   const TILT = {
-    filter:       0.65,   // EMA smoothing (higher = snappier)
-    fire:         3.6,    // ° to fire a step (low = easy)
-    release:      1.8,    // ° back to neutral to re-arm
-    opposite:    10.0,    // ° to fire the opposite side while locked
-    dwell:       25,      // ms a condition must hold (debounce)
-    ratio:        1.08,   // dominant axis must beat the other by this
-    autoDelay:   850,     // ms of sustained tilt before auto-repeat starts
-    autoInterval:350,     // ms between auto-repeat fires
-    warmup:      400      // ms after enabling: track baseline, never fire
+    smoothingMs: 95,       // lower = faster response; higher = smoother
+    calibrationMs: 700,    // average several readings for a stable neutral
+    calibrationMaxSamples: 40,
+    trigger: 8,            // degrees away from calibrated neutral to navigate
+    release: 3.5,          // must return inside this dead-zone to re-arm
+    axisRatio: 1.15,       // dominant axis must be this much stronger
+    neutralDwell: 130,     // neutral must be held this long before re-arming
+    cooldown: 180,         // prevents accidental double navigation
+    driftRate: 0.012,      // very slow baseline correction while truly neutral
+    probeTimeout: 5000
   };
 
   const DESKTOP_HINT = '↑ ↓ ← → · Tab : Select';
@@ -518,86 +520,168 @@
   const isMobile = () =>
     window.matchMedia('(hover: none), (pointer: coarse)').matches;
 
-  /* ---- state ---- */
-  let fx = null, fy = null;
-  let bx = null, by = null;
-
-  let activeDir   = null;
-  let activeStart = 0;
-  let lastFireTime = 0;
-  let pendDir     = null;
-  let pendSince   = 0;
-  let neutralSince = null;
-  let warmupUntil = 0;
-
-  let tiltOn    = false;
+  let baselineX = null;
+  let baselineY = null;
+  let filteredX = null;
+  let filteredY = null;
+  let lastSampleTime = 0;
+  let neutralSince = 0;
+  let lastNavigateTime = 0;
+  let armed = false;
+  let calibrating = false;
+  let calibrationStarted = 0;
+  let calibrationSamples = [];
+  let tiltOn = false;
   let gotReading = false;
   let probeTimer = null;
   let permissionPending = false;
   let autoGestureBound = false;
 
-  function setHint(text) { if (navHint) navHint.textContent = text; }
-  function showStatusBar() { if (statusBar) statusBar.hidden = false; }
-  function hideStatusBar() { if (statusBar) statusBar.hidden = true; }
+  function setHint(text) {
+    if (navHint) navHint.textContent = text;
+  }
+
+  function showStatusBar() {
+    if (statusBar) statusBar.hidden = false;
+  }
+
+  function hideStatusBar() {
+    if (statusBar) statusBar.hidden = true;
+  }
 
   function getScreenAngle() {
-    let a = 0;
+    let angle = 0;
+
     if (screen.orientation && typeof screen.orientation.angle === 'number') {
-      a = screen.orientation.angle;
+      angle = screen.orientation.angle;
     } else if (typeof window.orientation === 'number') {
-      a = window.orientation;
+      angle = window.orientation;
     }
-    a = ((a % 360) + 360) % 360;
-    if (a < 45 || a >= 315) return 0;
-    if (a < 135) return 90;
-    if (a < 225) return 180;
+
+    angle = ((angle % 360) + 360) % 360;
+
+    if (angle < 45 || angle >= 315) return 0;
+    if (angle < 135) return 90;
+    if (angle < 225) return 180;
     return 270;
   }
 
-  function readTilt(e) {
-    if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return null;
-    const a = getScreenAngle();
-    switch (a) {
-      case 90:  return { x:  e.beta,  y: -e.gamma };
-      case 180: return { x: -e.gamma, y: -e.beta  };
-      case 270: return { x: -e.beta,  y:  e.gamma };
-      default:  return { x:  e.gamma, y:  e.beta  };
+  function readTilt(event) {
+    if (!Number.isFinite(event.beta) || !Number.isFinite(event.gamma)) {
+      return null;
+    }
+
+    const angle = getScreenAngle();
+
+    switch (angle) {
+      case 90:
+        return { x: event.beta, y: -event.gamma };
+      case 180:
+        return { x: -event.gamma, y: -event.beta };
+      case 270:
+        return { x: -event.beta, y: event.gamma };
+      default:
+        return { x: event.gamma, y: event.beta };
     }
   }
 
   function resetTilt() {
-    fx = fy = null;
-    bx = by = null;
-    activeDir = null;
-    activeStart = 0;
-    lastFireTime = 0;
-    pendDir = null;
-    pendSince = 0;
-    neutralSince = null;
+    baselineX = baselineY = null;
+    filteredX = filteredY = null;
+    lastSampleTime = 0;
+    neutralSince = 0;
+    lastNavigateTime = 0;
+    armed = false;
+    calibrating = false;
+    calibrationStarted = 0;
+    calibrationSamples = [];
   }
 
-  function isOpposite(a, b) {
-    return (a === 'left'  && b === 'right') || (a === 'right' && b === 'left') ||
-           (a === 'up'    && b === 'down')  || (a === 'down'  && b === 'up');
+  function beginCalibration(now) {
+    calibrating = true;
+    calibrationStarted = now;
+    calibrationSamples = [];
+    baselineX = baselineY = null;
+    filteredX = filteredY = null;
+    lastSampleTime = 0;
+    armed = false;
+    setHint('Hold your phone comfortably still…');
   }
 
-  function startActive(dir) {
-    activeDir = dir;
-    activeStart = performance.now();
-    lastFireTime = activeStart;
-    pendDir = null;
-    neutralSince = null;
-    if (navigate(dir) && navigator.vibrate) navigator.vibrate(8);
+  function finishCalibration() {
+    if (!calibrationSamples.length) return;
+
+    const total = calibrationSamples.reduce(
+      (sum, point) => ({
+        x: sum.x + point.x,
+        y: sum.y + point.y
+      }),
+      { x: 0, y: 0 }
+    );
+
+    baselineX = total.x / calibrationSamples.length;
+    baselineY = total.y / calibrationSamples.length;
+    filteredX = baselineX;
+    filteredY = baselineY;
+    calibrating = false;
+    armed = true;
+    neutralSince = 0;
+    setHint(MOBILE_HINT);
   }
 
-  function repeatFire(dir) {
-    lastFireTime = performance.now();
-    if (navigate(dir) && navigator.vibrate) navigator.vibrate(8);
+  function navigateFromTilt(x, y, now) {
+    const dx = x - baselineX;
+    const dy = y - baselineY;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    // Re-arm only after the phone has returned close to its neutral position.
+    if (!armed) {
+      if (absX <= TILT.release && absY <= TILT.release) {
+        if (!neutralSince) neutralSince = now;
+
+        if (now - neutralSince >= TILT.neutralDwell) {
+          armed = true;
+          neutralSince = 0;
+          setHint(MOBILE_HINT);
+        }
+      } else {
+        neutralSince = 0;
+      }
+      return;
+    }
+
+    if (now - lastNavigateTime < TILT.cooldown) return;
+
+    let direction = null;
+
+    if (absX >= TILT.trigger && absX >= absY * TILT.axisRatio) {
+      direction = dx > 0 ? 'right' : 'left';
+    } else if (absY >= TILT.trigger && absY >= absX * TILT.axisRatio) {
+      direction = dy > 0 ? 'down' : 'up';
+    }
+
+    if (!direction) {
+      // Correct tiny sensor drift only while the device is nearly level.
+      if (absX <= TILT.release && absY <= TILT.release) {
+        baselineX += (x - baselineX) * TILT.driftRate;
+        baselineY += (y - baselineY) * TILT.driftRate;
+      }
+      return;
+    }
+
+    armed = false;
+    neutralSince = 0;
+    lastNavigateTime = now;
+
+    if (navigate(direction)) {
+      if (navigator.vibrate) navigator.vibrate(8);
+    }
   }
 
-  function onTilt(e) {
-    const t = readTilt(e);
-    if (!t) return;
+  function onTilt(event) {
+    const reading = readTilt(event);
+    if (!reading) return;
 
     gotReading = true;
     stopProbe();
@@ -605,120 +689,86 @@
 
     const now = performance.now();
 
-    /* --- warmup: track the resting position, never fire --- */
-    if (now < warmupUntil) {
-      fx = t.x; fy = t.y;
-      bx = t.x; by = t.y;
-      return;
-    }
+    // Calibrate against the phone's current resting position instead of
+    // assuming that a perfectly level phone has beta/gamma equal to zero.
+    if (calibrating) {
+      calibrationSamples.push(reading);
 
-    /* --- low-pass filter --- */
-    if (fx === null) { fx = t.x; fy = t.y; }
-    else {
-      const a = TILT.filter;
-      fx += (t.x - fx) * a;
-      fy += (t.y - fy) * a;
-    }
-
-    if (bx === null) { bx = fx; by = fy; return; }
-
-    const dx = fx - bx;
-    const dy = fy - by;
-    const ax = Math.abs(dx), ay = Math.abs(dy);
-
-    let dir = null, mag = 0;
-    if (ax >= ay * TILT.ratio) {
-      dir = dx > 0 ? 'right' : 'left';
-      mag = ax;
-    } else if (ay >= ax * TILT.ratio) {
-      dir = dy > 0 ? 'down' : 'up';
-      mag = ay;
-    }
-
-    /* ---------- state machine ---------- */
-    if (activeDir === null) {
-      if (dir && mag >= TILT.fire) {
-        if (pendDir === dir) {
-          if (now - pendSince >= TILT.dwell) startActive(dir);
-        } else {
-          pendDir = dir;
-          pendSince = now;
-        }
-      } else {
-        pendDir = null;
+      if (
+        now - calibrationStarted >= TILT.calibrationMs ||
+        calibrationSamples.length >= TILT.calibrationMaxSamples
+      ) {
+        finishCalibration();
       }
       return;
     }
 
-    if (dir === activeDir && mag >= TILT.fire) {
-      const wait = (now - activeStart >= TILT.autoDelay)
-        ? TILT.autoInterval
-        : TILT.autoDelay;
-      if (now - lastFireTime >= wait) repeatFire(dir);
-      neutralSince = null;
-      pendDir = null;
+    if (baselineX === null || baselineY === null) {
+      beginCalibration(now);
+      calibrationSamples.push(reading);
       return;
     }
 
-    if (dir && isOpposite(dir, activeDir) && mag >= TILT.opposite) {
-      if (pendDir === dir) {
-        if (now - pendSince >= TILT.dwell * 2) startActive(dir);
-      } else {
-        pendDir = dir;
-        pendSince = now;
-      }
-      return;
-    }
+    // Frame-rate-independent exponential smoothing.
+    const deltaTime = lastSampleTime ? now - lastSampleTime : 16.7;
+    lastSampleTime = now;
+    const alpha = 1 - Math.exp(-Math.max(1, deltaTime) / TILT.smoothingMs);
 
-    if (mag < TILT.release || !dir ||
-        (dir !== activeDir && !isOpposite(dir, activeDir))) {
-      if (neutralSince === null) neutralSince = now;
-      if (now - neutralSince >= TILT.dwell * 2) {
-        activeDir = null;
-        pendDir = null;
-        neutralSince = null;
-      }
-      return;
-    }
+    filteredX += (reading.x - filteredX) * alpha;
+    filteredY += (reading.y - filteredY) * alpha;
 
-    neutralSince = null;
-    pendDir = null;
+    navigateFromTilt(filteredX, filteredY, now);
   }
 
   /* =========================================================
      TILT LIFECYCLE
      ========================================================= */
   function stopProbe() {
-    if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
+    if (probeTimer) {
+      clearTimeout(probeTimer);
+      probeTimer = null;
+    }
   }
 
   function startProbe() {
     stopProbe();
+
     probeTimer = setTimeout(() => {
       probeTimer = null;
+
       if (!gotReading && tiltOn) {
         setHint(TAP_HINT);
         bindAutoEnable();
       }
-    }, 5000);
+    }, TILT.probeTimeout);
   }
 
   function attachTilt() {
     if (tiltOn) return;
+
     tiltOn = true;
     unbindAutoEnable();
     gotReading = false;
     resetTilt();
+    beginCalibration(performance.now());
     showStatusBar();
-    setHint(MOBILE_HINT);
-
-    warmupUntil = performance.now() + TILT.warmup;
 
     window.addEventListener('deviceorientation', onTilt, { passive: true });
-    window.addEventListener('orientationchange', resetTilt);
-    if (screen.orientation && typeof screen.orientation.addEventListener === 'function') {
-      screen.orientation.addEventListener('change', resetTilt);
+    window.addEventListener('orientationchange', () => {
+      resetTilt();
+      beginCalibration(performance.now());
+    });
+
+    if (
+      screen.orientation &&
+      typeof screen.orientation.addEventListener === 'function'
+    ) {
+      screen.orientation.addEventListener('change', () => {
+        resetTilt();
+        beginCalibration(performance.now());
+      });
     }
+
     startProbe();
   }
 
@@ -731,10 +781,12 @@
     }
 
     permissionPending = true;
-    DeviceOrientationEvent.requestPermission()
-      .then(res => {
+
+    window.DeviceOrientationEvent.requestPermission()
+      .then(permission => {
         permissionPending = false;
-        if (res === 'granted') {
+
+        if (permission === 'granted') {
           attachTilt();
         } else {
           showStatusBar();
@@ -757,6 +809,7 @@
 
   function bindAutoEnable() {
     if (autoGestureBound) return;
+
     autoGestureBound = true;
     window.addEventListener('pointerdown', onFirstEnableGesture, true);
     window.addEventListener('keydown', onFirstEnableGesture, true);
@@ -764,6 +817,7 @@
 
   function unbindAutoEnable() {
     if (!autoGestureBound) return;
+
     autoGestureBound = false;
     window.removeEventListener('pointerdown', onFirstEnableGesture, true);
     window.removeEventListener('keydown', onFirstEnableGesture, true);
@@ -786,7 +840,6 @@
     if (motionNeedsPermission) {
       setHint(TAP_HINT);
       bindAutoEnable();
-      requestAndAttach();
     } else {
       attachTilt();
     }
@@ -795,7 +848,11 @@
   initGyro();
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) resetTilt();
+    if (document.hidden) {
+      resetTilt();
+    } else if (tiltOn) {
+      beginCalibration(performance.now());
+    }
   });
 
   /* ---------- start ---------- */
