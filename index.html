@@ -91,7 +91,6 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
-    background: var(--bios-blue);
     touch-action: manipulation;   /* kills double-tap zoom */
   }
 
@@ -250,15 +249,24 @@
         env(safe-area-inset-left);
     }
 
-    /* 90% of window width, 2:1 ratio, max 270px tall, min 200px. */
+    /* Let the panel grow with its contents instead of clipping the menu to a ratio. */
     #bios-container {
       width: min(90vw, 540px, calc((100vh  - 16px) * 2));
       width: min(90vw, 540px, calc((100dvh - 16px) * 2));
       height: auto;
-      aspect-ratio: 2 / 1;
-      max-height: 270px;
-      min-height: 240px;
+      min-height: 280px;
       padding: 3px;
+    }
+
+    #bios-inner {
+      flex: 1 0 auto;
+      height: auto;
+    }
+
+    .menu-area {
+      flex: 1 0 auto;
+      min-height: auto;
+      overflow: visible;
     }
 
     .bios-header {
@@ -269,6 +277,7 @@
     .column {
       padding: 6px 5px;
       gap: 5px;
+      overflow: visible;
     }
 
     .menu-item {
