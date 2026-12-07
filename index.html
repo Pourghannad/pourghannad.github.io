@@ -226,6 +226,23 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .nav-hint:disabled {
+    cursor: default;
+  }
+
+  .nav-hint:focus-visible {
+    outline: 2px solid var(--bios-yellow);
+    outline-offset: 2px;
   }
 
   /* ===== FOOTER BOTTOM ===== */
@@ -332,7 +349,7 @@
       </div>
 
       <div class="bios-status" id="bios-status">
-        <div id="nav-hint" class="nav-hint">↑ ↓ ← → · Tab : Select</div>
+        <button id="nav-hint" class="nav-hint" type="button" disabled>↑ ↓ ← → · Tab : Select</button>
       </div>
 
       <div class="bios-footer">
@@ -544,10 +561,11 @@
   let gotReading = false;
   let probeTimer = null;
   let permissionPending = false;
-  let autoGestureBound = false;
 
-  function setHint(text) {
-    if (navHint) navHint.textContent = text;
+  function setHint(text, canEnableTilt = false) {
+    if (!navHint) return;
+    navHint.textContent = text;
+    navHint.disabled = !canEnableTilt;
   }
 
   function showStatusBar() {
@@ -746,8 +764,7 @@
       probeTimer = null;
 
       if (!gotReading && tiltOn) {
-        setHint(TAP_HINT);
-        bindAutoEnable();
+        setHint(TAP_HINT, true);
       }
     }, TILT.probeTimeout);
   }
@@ -756,7 +773,6 @@
     if (tiltOn) return;
 
     tiltOn = true;
-    unbindAutoEnable();
     gotReading = false;
     resetTilt();
     beginCalibration(performance.now());
@@ -782,7 +798,15 @@
   }
 
   function requestAndAttach() {
-    if (!motionSupported || permissionPending || tiltOn) return;
+    if (!motionSupported || permissionPending) return;
+
+    if (tiltOn) {
+      if (!gotReading) {
+        setHint('Checking tilt…');
+        startProbe();
+      }
+      return;
+    }
 
     if (!motionNeedsPermission) {
       attachTilt();
@@ -790,8 +814,19 @@
     }
 
     permissionPending = true;
+    setHint('Requesting motion access…');
 
-    window.DeviceOrientationEvent.requestPermission()
+    let permissionRequest;
+    try {
+      permissionRequest = window.DeviceOrientationEvent.requestPermission();
+    } catch (error) {
+      permissionPending = false;
+      showStatusBar();
+      setHint(FAILED_HINT, true);
+      return;
+    }
+
+    permissionRequest
       .then(permission => {
         permissionPending = false;
 
@@ -799,38 +834,17 @@
           attachTilt();
         } else {
           showStatusBar();
-          setHint(FAILED_HINT);
-          bindAutoEnable();
+          setHint(FAILED_HINT, true);
         }
       })
       .catch(() => {
         permissionPending = false;
         showStatusBar();
-        setHint(FAILED_HINT);
-        bindAutoEnable();
+        setHint(FAILED_HINT, true);
       });
   }
 
-  function onFirstEnableGesture() {
-    unbindAutoEnable();
-    requestAndAttach();
-  }
-
-  function bindAutoEnable() {
-    if (autoGestureBound) return;
-
-    autoGestureBound = true;
-    window.addEventListener('pointerdown', onFirstEnableGesture, true);
-    window.addEventListener('keydown', onFirstEnableGesture, true);
-  }
-
-  function unbindAutoEnable() {
-    if (!autoGestureBound) return;
-
-    autoGestureBound = false;
-    window.removeEventListener('pointerdown', onFirstEnableGesture, true);
-    window.removeEventListener('keydown', onFirstEnableGesture, true);
-  }
+  navHint.addEventListener('click', requestAndAttach);
 
   function initGyro() {
     if (!isMobile()) {
@@ -847,8 +861,7 @@
     showStatusBar();
 
     if (motionNeedsPermission) {
-      setHint(TAP_HINT);
-      bindAutoEnable();
+      setHint(TAP_HINT, true);
     } else {
       attachTilt();
     }
