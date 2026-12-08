@@ -543,6 +543,16 @@
   const motionNeedsPermission = motionSupported &&
     typeof window.DeviceOrientationEvent.requestPermission === 'function';
 
+  // Chrome (152+) now exposes requestPermission on Android too, so the API
+  // being present no longer means "this is iOS". Only iOS starts switched off.
+  const isIOS = (() => {
+    const ua = navigator.userAgent || '';
+    if (/iPad|iPhone|iPod/.test(ua)) return true;
+    // iPadOS 13+ reports itself as a Mac with a touch screen.
+    return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  })();
+  const tiltStartsOff = isIOS;
+
   const isMobile = () =>
     window.matchMedia('(hover: none), (pointer: coarse)').matches;
 
@@ -561,6 +571,10 @@
   let gotReading = false;
   let probeTimer = null;
   let permissionPending = false;
+  let calibrationTimer = null;
+  let listenersBound = false;
+  let firstGestureBound = false;
+  let firstGestureHandler = null;
 
   function setHint(text, canEnableTilt = false) {
     if (!navHint) return;
@@ -612,7 +626,15 @@
     }
   }
 
+  function clearCalibrationTimer() {
+    if (calibrationTimer) {
+      clearTimeout(calibrationTimer);
+      calibrationTimer = null;
+    }
+  }
+
   function resetTilt() {
+    clearCalibrationTimer();
     baselineX = baselineY = null;
     filteredX = filteredY = null;
     lastSampleTime = 0;
@@ -625,6 +647,7 @@
   }
 
   function beginCalibration(now) {
+    clearCalibrationTimer();
     calibrating = true;
     calibrationStarted = now;
     calibrationSamples = [];
@@ -633,9 +656,16 @@
     lastSampleTime = 0;
     armed = false;
     setHint('Hold your phone comfortably still…');
+
+    // Safety net: finish even if the sensor stream pauses before the next event.
+    calibrationTimer = setTimeout(() => {
+      calibrationTimer = null;
+      if (calibrating) finishCalibration();
+    }, TILT.calibrationMs + 400);
   }
 
   function finishCalibration() {
+    clearCalibrationTimer();
     if (!calibrationSamples.length) return;
 
     const total = calibrationSamples.reduce(
@@ -702,7 +732,12 @@
     lastNavigateTime = now;
 
     if (navigate(direction)) {
-      if (navigator.vibrate) navigator.vibrate(8);
+      // Chrome blocks vibrate until the page has been touched, so skip it
+      // silently instead of logging an error on every tilt.
+      const activation = navigator.userActivation;
+      if (navigator.vibrate && (!activation || activation.hasBeenActive)) {
+        navigator.vibrate(8);
+      }
     }
   }
 
@@ -712,7 +747,6 @@
 
     gotReading = true;
     stopProbe();
-    unbindAutoEnable();
 
     const now = performance.now();
 
@@ -770,49 +804,56 @@
   }
 
   function attachTilt() {
-    if (tiltOn) return;
-
     tiltOn = true;
     gotReading = false;
     resetTilt();
     beginCalibration(performance.now());
     showStatusBar();
 
-    window.addEventListener('deviceorientation', onTilt, { passive: true });
-    window.addEventListener('orientationchange', () => {
-      resetTilt();
-      beginCalibration(performance.now());
-    });
+    if (!listenersBound) {
+      listenersBound = true;
 
-    if (
-      screen.orientation &&
-      typeof screen.orientation.addEventListener === 'function'
-    ) {
-      screen.orientation.addEventListener('change', () => {
+      window.addEventListener('deviceorientation', onTilt, { passive: true });
+
+      const recalibrate = () => {
+        if (!tiltOn) return;
         resetTilt();
         beginCalibration(performance.now());
-      });
+      };
+
+      window.addEventListener('orientationchange', recalibrate);
+
+      if (
+        screen.orientation &&
+        typeof screen.orientation.addEventListener === 'function'
+      ) {
+        screen.orientation.addEventListener('change', recalibrate);
+      }
     }
 
     startProbe();
   }
 
-  function requestAndAttach() {
-    if (!motionSupported || permissionPending) return;
+  function onPermissionFailure(error) {
+    permissionPending = false;
+    showStatusBar();
 
-    if (tiltOn) {
-      if (!gotReading) {
-        setHint('Checking tilt…');
-        startProbe();
-      }
+    // NotAllowedError means the browser wants a user gesture first (common on
+    // Android Chrome). Wait for the next touch/key instead of failing.
+    const needsGesture = error && (
+      error.name === 'NotAllowedError' || error.name === 'SecurityError'
+    );
+
+    if (needsGesture && !tiltStartsOff) {
+      setHint(TAP_HINT, true);
+      bindFirstGesturePermission();
       return;
     }
 
-    if (!motionNeedsPermission) {
-      attachTilt();
-      return;
-    }
+    setHint(FAILED_HINT, true);
+  }
 
+  function requestMotionPermission(onGranted) {
     permissionPending = true;
     setHint('Requesting motion access…');
 
@@ -820,28 +861,72 @@
     try {
       permissionRequest = window.DeviceOrientationEvent.requestPermission();
     } catch (error) {
-      permissionPending = false;
-      showStatusBar();
-      setHint(FAILED_HINT, true);
+      onPermissionFailure(error);
       return;
     }
 
-    permissionRequest
+    Promise.resolve(permissionRequest)
       .then(permission => {
-        permissionPending = false;
-
         if (permission === 'granted') {
-          attachTilt();
+          permissionPending = false;
+          onGranted();
         } else {
+          permissionPending = false;
           showStatusBar();
           setHint(FAILED_HINT, true);
         }
       })
-      .catch(() => {
-        permissionPending = false;
-        showStatusBar();
-        setHint(FAILED_HINT, true);
+      .catch(onPermissionFailure);
+  }
+
+  function requestAndAttach() {
+    if (!motionSupported || permissionPending) return;
+
+    if (gotReading) return;
+
+    if (motionNeedsPermission) {
+      requestMotionPermission(() => {
+        if (tiltOn) {
+          resetTilt();
+          beginCalibration(performance.now());
+          startProbe();
+        } else {
+          attachTilt();
+        }
       });
+      return;
+    }
+
+    if (!tiltOn) {
+      attachTilt();
+    } else {
+      setHint('Checking tilt…');
+      startProbe();
+    }
+  }
+
+  function unbindFirstGesturePermission() {
+    if (!firstGestureBound || !firstGestureHandler) return;
+
+    firstGestureBound = false;
+    document.removeEventListener('pointerdown', firstGestureHandler, true);
+    document.removeEventListener('touchstart', firstGestureHandler, true);
+    document.removeEventListener('keydown', firstGestureHandler, true);
+    firstGestureHandler = null;
+  }
+
+  function bindFirstGesturePermission() {
+    if (firstGestureBound) return;
+    firstGestureBound = true;
+
+    firstGestureHandler = () => {
+      unbindFirstGesturePermission();
+      if (!gotReading && !permissionPending) requestAndAttach();
+    };
+
+    document.addEventListener('pointerdown', firstGestureHandler, true);
+    document.addEventListener('touchstart', firstGestureHandler, true);
+    document.addEventListener('keydown', firstGestureHandler, true);
   }
 
   navHint.addEventListener('click', requestAndAttach);
@@ -860,11 +945,15 @@
 
     showStatusBar();
 
-    if (motionNeedsPermission) {
+    // iOS only switches tilt on after an explicit tap (Safari requires a
+    // user gesture for the permission prompt).
+    if (tiltStartsOff) {
       setHint(TAP_HINT, true);
-    } else {
-      attachTilt();
+      return;
     }
+
+    // Android and other mobile browsers: tilt is on by default.
+    requestAndAttach();
   }
 
   initGyro();
