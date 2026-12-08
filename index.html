@@ -522,11 +522,10 @@
     smoothingMs: 95,       // lower = faster response; higher = smoother
     calibrationMs: 700,    // average several readings for a stable neutral
     calibrationMaxSamples: 40,
-    trigger: 8,            // degrees away from calibrated neutral to navigate
-    release: 3.5,          // must return inside this dead-zone to re-arm
+    trigger: 7,            // degrees away from calibrated neutral to navigate
+    release: 4,            // dead-zone a fired axis must re-enter to unlock
     axisRatio: 1.15,       // dominant axis must be this much stronger
-    neutralDwell: 130,     // neutral must be held this long before re-arming
-    cooldown: 180,         // prevents accidental double navigation
+    cooldown: 160,         // prevents accidental double navigation
     driftRate: 0.012,      // very slow baseline correction while truly neutral
     probeTimeout: 5000
   };
@@ -561,9 +560,8 @@
   let filteredX = null;
   let filteredY = null;
   let lastSampleTime = 0;
-  let neutralSince = 0;
+  let lockedAxis = null;   // 'x' | 'y' — axis of the last tilt; unlocks in dead zone
   let lastNavigateTime = 0;
-  let armed = false;
   let calibrating = false;
   let calibrationStarted = 0;
   let calibrationSamples = [];
@@ -638,9 +636,8 @@
     baselineX = baselineY = null;
     filteredX = filteredY = null;
     lastSampleTime = 0;
-    neutralSince = 0;
     lastNavigateTime = 0;
-    armed = false;
+    lockedAxis = null;
     calibrating = false;
     calibrationStarted = 0;
     calibrationSamples = [];
@@ -654,7 +651,7 @@
     baselineX = baselineY = null;
     filteredX = filteredY = null;
     lastSampleTime = 0;
-    armed = false;
+    lockedAxis = null;
     setHint('Hold your phone comfortably still…');
 
     // Safety net: finish even if the sensor stream pauses before the next event.
@@ -681,8 +678,7 @@
     filteredX = baselineX;
     filteredY = baselineY;
     calibrating = false;
-    armed = true;
-    neutralSince = 0;
+    lockedAxis = null;
     setHint(MOBILE_HINT);
   }
 
@@ -692,29 +688,20 @@
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
 
-    // Re-arm only after the phone has returned close to its neutral position.
-    if (!armed) {
-      if (absX <= TILT.release && absY <= TILT.release) {
-        if (!neutralSince) neutralSince = now;
-
-        if (now - neutralSince >= TILT.neutralDwell) {
-          armed = true;
-          neutralSince = 0;
-          setHint(MOBILE_HINT);
-        }
-      } else {
-        neutralSince = 0;
-      }
-      return;
-    }
+    // A fired axis unlocks as soon as its tilt returns to the dead zone.
+    // The OTHER axis stays live, so switching direction (e.g. right → up,
+    // right → left via the dead zone in between) works without the phone
+    // ever having to rest at neutral.
+    if (lockedAxis === 'x' && absX <= TILT.release) lockedAxis = null;
+    if (lockedAxis === 'y' && absY <= TILT.release) lockedAxis = null;
 
     if (now - lastNavigateTime < TILT.cooldown) return;
 
     let direction = null;
 
-    if (absX >= TILT.trigger && absX >= absY * TILT.axisRatio) {
+    if (absX >= TILT.trigger && absX >= absY * TILT.axisRatio && lockedAxis !== 'x') {
       direction = dx > 0 ? 'right' : 'left';
-    } else if (absY >= TILT.trigger && absY >= absX * TILT.axisRatio) {
+    } else if (absY >= TILT.trigger && absY >= absX * TILT.axisRatio && lockedAxis !== 'y') {
       direction = dy > 0 ? 'down' : 'up';
     }
 
@@ -727,8 +714,8 @@
       return;
     }
 
-    armed = false;
-    neutralSince = 0;
+    // Lock only the axis that fired; the other one stays armed.
+    lockedAxis = absX >= absY ? 'x' : 'y';
     lastNavigateTime = now;
 
     if (navigate(direction)) {
